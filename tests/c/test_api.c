@@ -916,6 +916,40 @@ static void test_misc(void)
         for (int k = 0; k < 32; k++) { snprintf(hex + 2 * k, 3, "%02x", d[k]); }
         CHECK(strcmp(hex, SHA[i].hex) == 0, "sha256(%s) = %s", SHA[i].in, hex);
     }
+    /* Binary padding boundaries, with reference digests from Python hashlib.sha256. */
+    static const struct { size_t len; const char *hex; } SHA_BINARY[] = {
+        { 0u, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+        { 55u, "0c43a30970ee9525a6603d5656803c325bded148fa65bbd363df54cb3ac3dee5" },
+        { 56u, "f4dcdc09c846d1b3621701516b300055c1e7875e216ba019dd4423f5a420f2d0" },
+        { 63u, "ba3bb62c4369fe74e7b94392d0f04ed284a7b5d7295bfa48fabdb25c01d85ab7" },
+        { 64u, "cb6862268ca7c02e7b6af558f0e3d236ce9ec7ff41cc746b2848c04c582da94e" },
+        { 65u, "b68af55df9ce8ee60870e45d10e36b2e8363c9896f6e62478dcb6f593a4d7133" },
+        { 119u, "175624f0f95b0a47a1b3b52f5b149f88802d3822b184325d0c20a1a7c132a687" },
+        { 120u, "0598a3d8b5a82710dda54f05c4aa11fdd1c0aa5fafb216840fccbae323f07520" },
+        { 127u, "a8365b6e6ed1daf56c41bae89ab089c03b671240ae103070480a7f271bdbad57" },
+        { 128u, "d399f065c9f21e2fd51e2aeadb7768eab7e6e45e5150f31227c9711934a4d1d3" },
+        { 129u, "d672408e0571636ea21092304eb31ba8fc1fbffc5d5ea6531d62b072714599db" },
+        { 256u, "8e5ed1e6474d39bf1594411085e7a50c15aabaa768e633ebf0960ce20e84e336" },
+        { 4096u, "f965b526538d757ca2d6114af6517c57cbcb3650b71d8cfb92046a04ef2f566b" },
+    };
+    uint8_t sha_input[4096u + 8u];
+    for (size_t offset = 0; offset < 8u; offset++) {
+        for (size_t i = 0; i < 4096u; i++) { sha_input[offset + i] = (uint8_t)(i * 73u + 19u); }
+        for (size_t i = 0; i < sizeof SHA_BINARY / sizeof SHA_BINARY[0]; i++) {
+            uint8_t digest[34];
+            char hex[65];
+            memset(digest, 0xa5, sizeof digest);
+            const uint8_t *input = SHA_BINARY[i].len == 0u ? NULL : sha_input + offset;
+            toks_sha256(input, SHA_BINARY[i].len, digest + 1);
+            for (int k = 0; k < 32; k++) { snprintf(hex + 2 * k, 3, "%02x", digest[k + 1]); }
+            CHECK(strcmp(hex, SHA_BINARY[i].hex) == 0, "sha256 binary len=%zu offset=%zu: %s", SHA_BINARY[i].len, offset, hex);
+            CHECK(digest[0] == 0xa5 && digest[33] == 0xa5, "sha256 output bounds");
+        }
+        uint8_t expected[32];
+        toks_sha256(sha_input + offset, 4096u, expected);
+        toks_sha256(sha_input + offset, 4096u, sha_input + offset);
+        CHECK(memcmp(expected, sha_input + offset, 32u) == 0, "sha256 overlapping output offset=%zu", offset);
+    }
     /* the crc32c table every table hash uses (alloc.c) against layout.h's bitwise definition: the
      * asm tiers hash with the instruction, so a wrong entry splits c-built tables from asm probes */
     for (uint32_t i = 0; i < 256u; i++) {

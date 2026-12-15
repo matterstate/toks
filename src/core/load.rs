@@ -17,6 +17,7 @@ extern "C" {
     ) -> *mut ::core::ffi::c_void;
     fn toks_plat_alloc(n: uint64_t) -> *mut ::core::ffi::c_void;
     fn toks_plat_free(p: *mut ::core::ffi::c_void, n: uint64_t);
+    fn toks_plat_hint_huge(p: *mut ::core::ffi::c_void, n: uint64_t);
     fn toks_plat_arena(n: uint64_t) -> *mut uint8_t;
     fn toks_plat_arena_free(p: *mut uint8_t, n: uint64_t);
     fn toks_plat_getenv(
@@ -792,9 +793,12 @@ unsafe extern "C" fn ctx_new(
     mut parse: *mut *mut uint8_t,
 ) -> *mut toks_ctx {
     *parse = toks_plat_alloc(plen) as *mut uint8_t;
-    let mut c: *mut toks_ctx = toks_plat_alloc(
-        ::core::mem::size_of::<toks_ctx>() as uint64_t,
-    ) as *mut toks_ctx;
+    let mut c: *mut toks_ctx =
+        toks_plat_alloc(::core::mem::size_of::<toks_ctx>() as uint64_t)
+            as *mut toks_ctx;
+    if !(*parse).is_null() {
+        toks_plat_hint_huge((*parse).cast(), plen);
+    }
     if !c.is_null() {
         memset(
             c as *mut ::core::ffi::c_void,
@@ -804,7 +808,8 @@ unsafe extern "C" fn ctx_new(
     }
     let mut i: uint32_t = 0 as uint32_t;
     while !c.is_null()
-        && *name.offset(i as isize) as ::core::ffi::c_int != 0 as ::core::ffi::c_int
+        && *name.offset(i as isize) as ::core::ffi::c_int
+            != 0 as ::core::ffi::c_int
         && i < 63 as uint32_t
     {
         (*c).name[i as usize] = *name.offset(i as isize);

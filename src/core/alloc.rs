@@ -1,11 +1,5 @@
-extern "C" {
-    fn memset(
-        dst: *mut ::core::ffi::c_void,
-        c: ::core::ffi::c_int,
-        n: size_t,
-    ) -> *mut ::core::ffi::c_void;
-}
-pub type size_t = usize;
+use sha2::{Digest, Sha256};
+
 pub type __uint8_t = u8;
 pub type __int32_t = i32;
 pub type __uint32_t = u32;
@@ -14,14 +8,6 @@ pub type int32_t = __int32_t;
 pub type uint8_t = __uint8_t;
 pub type uint32_t = __uint32_t;
 pub type uint64_t = __uint64_t;
-#[derive(Copy, Clone)]
-#[repr(C)]
-pub struct s256 {
-    pub h: [uint32_t; 8],
-    pub len: uint64_t,
-    pub buf: [uint32_t; 16],
-    pub n: uint32_t,
-}
 #[no_mangle]
 pub static mut TOKS_CRC32C_TAB: [uint32_t; 256] = [
     0 as ::core::ffi::c_uint,
@@ -282,283 +268,35 @@ pub static mut TOKS_CRC32C_TAB: [uint32_t; 256] = [
     0xad7d5351 as ::core::ffi::c_uint,
 ];
 #[no_mangle]
-pub unsafe extern "C" fn toks_char_byte(mut cp: uint32_t) -> int32_t {
-    if cp < 0x80 as uint32_t {
-        if cp >= 0x21 as uint32_t && cp <= 0x7e as uint32_t {
-            return cp as int32_t;
-        }
-        return -(1 as int32_t);
-    }
-    if cp >= 0xa1 as uint32_t && cp != 0xad as uint32_t && cp <= 0xff as uint32_t {
-        return cp as int32_t;
-    }
-    if cp < 0x100 as uint32_t || cp > 0x143 as uint32_t {
-        return -(1 as int32_t);
-    }
-    let mut idx: uint32_t = cp.wrapping_sub(0x100 as uint32_t);
-    let mut seen: uint32_t = 0 as uint32_t;
-    let mut i: uint32_t = 0 as uint32_t;
-    while i < 256 as uint32_t {
-        if !(i >= 0x21 as uint32_t && i <= 0x7e as uint32_t
-            || i >= 0xa1 as uint32_t && i != 0xad as uint32_t)
-        {
-            if seen == idx {
-                return i as int32_t;
-            }
-            seen = seen.wrapping_add(1);
-        }
-        i = i.wrapping_add(1);
-    }
-    return -(1 as int32_t);
-}
-static mut S256_K: [uint32_t; 64] = [
-    0x428a2f98 as ::core::ffi::c_uint,
-    0x71374491 as ::core::ffi::c_uint,
-    0xb5c0fbcf as ::core::ffi::c_uint,
-    0xe9b5dba5 as ::core::ffi::c_uint,
-    0x3956c25b as ::core::ffi::c_uint,
-    0x59f111f1 as ::core::ffi::c_uint,
-    0x923f82a4 as ::core::ffi::c_uint,
-    0xab1c5ed5 as ::core::ffi::c_uint,
-    0xd807aa98 as ::core::ffi::c_uint,
-    0x12835b01 as ::core::ffi::c_uint,
-    0x243185be as ::core::ffi::c_uint,
-    0x550c7dc3 as ::core::ffi::c_uint,
-    0x72be5d74 as ::core::ffi::c_uint,
-    0x80deb1fe as ::core::ffi::c_uint,
-    0x9bdc06a7 as ::core::ffi::c_uint,
-    0xc19bf174 as ::core::ffi::c_uint,
-    0xe49b69c1 as ::core::ffi::c_uint,
-    0xefbe4786 as ::core::ffi::c_uint,
-    0xfc19dc6 as ::core::ffi::c_uint,
-    0x240ca1cc as ::core::ffi::c_uint,
-    0x2de92c6f as ::core::ffi::c_uint,
-    0x4a7484aa as ::core::ffi::c_uint,
-    0x5cb0a9dc as ::core::ffi::c_uint,
-    0x76f988da as ::core::ffi::c_uint,
-    0x983e5152 as ::core::ffi::c_uint,
-    0xa831c66d as ::core::ffi::c_uint,
-    0xb00327c8 as ::core::ffi::c_uint,
-    0xbf597fc7 as ::core::ffi::c_uint,
-    0xc6e00bf3 as ::core::ffi::c_uint,
-    0xd5a79147 as ::core::ffi::c_uint,
-    0x6ca6351 as ::core::ffi::c_uint,
-    0x14292967 as ::core::ffi::c_uint,
-    0x27b70a85 as ::core::ffi::c_uint,
-    0x2e1b2138 as ::core::ffi::c_uint,
-    0x4d2c6dfc as ::core::ffi::c_uint,
-    0x53380d13 as ::core::ffi::c_uint,
-    0x650a7354 as ::core::ffi::c_uint,
-    0x766a0abb as ::core::ffi::c_uint,
-    0x81c2c92e as ::core::ffi::c_uint,
-    0x92722c85 as ::core::ffi::c_uint,
-    0xa2bfe8a1 as ::core::ffi::c_uint,
-    0xa81a664b as ::core::ffi::c_uint,
-    0xc24b8b70 as ::core::ffi::c_uint,
-    0xc76c51a3 as ::core::ffi::c_uint,
-    0xd192e819 as ::core::ffi::c_uint,
-    0xd6990624 as ::core::ffi::c_uint,
-    0xf40e3585 as ::core::ffi::c_uint,
-    0x106aa070 as ::core::ffi::c_uint,
-    0x19a4c116 as ::core::ffi::c_uint,
-    0x1e376c08 as ::core::ffi::c_uint,
-    0x2748774c as ::core::ffi::c_uint,
-    0x34b0bcb5 as ::core::ffi::c_uint,
-    0x391c0cb3 as ::core::ffi::c_uint,
-    0x4ed8aa4a as ::core::ffi::c_uint,
-    0x5b9cca4f as ::core::ffi::c_uint,
-    0x682e6ff3 as ::core::ffi::c_uint,
-    0x748f82ee as ::core::ffi::c_uint,
-    0x78a5636f as ::core::ffi::c_uint,
-    0x84c87814 as ::core::ffi::c_uint,
-    0x8cc70208 as ::core::ffi::c_uint,
-    0x90befffa as ::core::ffi::c_uint,
-    0xa4506ceb as ::core::ffi::c_uint,
-    0xbef9a3f7 as ::core::ffi::c_uint,
-    0xc67178f2 as ::core::ffi::c_uint,
-];
-unsafe extern "C" fn ror32(mut v: uint32_t, mut n: uint32_t) -> uint32_t {
-    return v >> n | v << (32 as uint32_t).wrapping_sub(n);
-}
-unsafe extern "C" fn s256_block(mut s: *mut s256, mut w_in: *const uint32_t) {
-    let mut w: [uint32_t; 64] = [0; 64];
-    let mut i: uint32_t = 0 as uint32_t;
-    while i < 16 as uint32_t {
-        w[i as usize] = *w_in.offset(i as isize);
-        i = i.wrapping_add(1);
-    }
-    let mut i_0: uint32_t = 16 as uint32_t;
-    while i_0 < 64 as uint32_t {
-        let mut a: uint32_t = ror32(
-            w[i_0.wrapping_sub(15 as uint32_t) as usize],
-            7 as uint32_t,
-        ) ^ ror32(w[i_0.wrapping_sub(15 as uint32_t) as usize], 18 as uint32_t)
-            ^ w[i_0.wrapping_sub(15 as uint32_t) as usize] >> 3 as ::core::ffi::c_int;
-        let mut b: uint32_t = ror32(
-            w[i_0.wrapping_sub(2 as uint32_t) as usize],
-            17 as uint32_t,
-        ) ^ ror32(w[i_0.wrapping_sub(2 as uint32_t) as usize], 19 as uint32_t)
-            ^ w[i_0.wrapping_sub(2 as uint32_t) as usize] >> 10 as ::core::ffi::c_int;
-        w[i_0 as usize] = w[i_0.wrapping_sub(16 as uint32_t) as usize]
-            .wrapping_add(a)
-            .wrapping_add(w[i_0.wrapping_sub(7 as uint32_t) as usize])
-            .wrapping_add(b);
-        i_0 = i_0.wrapping_add(1);
-    }
-    let mut h: [uint32_t; 8] = [0; 8];
-    let mut i_1: uint32_t = 0 as uint32_t;
-    while i_1 < 8 as uint32_t {
-        h[i_1 as usize] = (*s).h[i_1 as usize];
-        i_1 = i_1.wrapping_add(1);
-    }
-    let mut i_2: uint32_t = 0 as uint32_t;
-    while i_2 < 64 as uint32_t {
-        let mut t1: uint32_t = h[7 as ::core::ffi::c_int as usize]
-            .wrapping_add(
-                ror32(h[4 as ::core::ffi::c_int as usize], 6 as uint32_t)
-                    ^ ror32(h[4 as ::core::ffi::c_int as usize], 11 as uint32_t)
-                    ^ ror32(h[4 as ::core::ffi::c_int as usize], 25 as uint32_t),
-            )
-            .wrapping_add(
-                h[4 as ::core::ffi::c_int as usize] & h[5 as ::core::ffi::c_int as usize]
-                    ^ !h[4 as ::core::ffi::c_int as usize]
-                        & h[6 as ::core::ffi::c_int as usize],
-            )
-            .wrapping_add(S256_K[i_2 as usize])
-            .wrapping_add(w[i_2 as usize]);
-        let mut t2: uint32_t = (ror32(h[0 as ::core::ffi::c_int as usize], 2 as uint32_t)
-            ^ ror32(h[0 as ::core::ffi::c_int as usize], 13 as uint32_t)
-            ^ ror32(h[0 as ::core::ffi::c_int as usize], 22 as uint32_t))
-            .wrapping_add(
-                h[0 as ::core::ffi::c_int as usize] & h[1 as ::core::ffi::c_int as usize]
-                    ^ h[0 as ::core::ffi::c_int as usize]
-                        & h[2 as ::core::ffi::c_int as usize]
-                    ^ h[1 as ::core::ffi::c_int as usize]
-                        & h[2 as ::core::ffi::c_int as usize],
-            );
-        h[7 as ::core::ffi::c_int as usize] = h[6 as ::core::ffi::c_int as usize];
-        h[6 as ::core::ffi::c_int as usize] = h[5 as ::core::ffi::c_int as usize];
-        h[5 as ::core::ffi::c_int as usize] = h[4 as ::core::ffi::c_int as usize];
-        h[4 as ::core::ffi::c_int as usize] = h[3 as ::core::ffi::c_int as usize]
-            .wrapping_add(t1);
-        h[3 as ::core::ffi::c_int as usize] = h[2 as ::core::ffi::c_int as usize];
-        h[2 as ::core::ffi::c_int as usize] = h[1 as ::core::ffi::c_int as usize];
-        h[1 as ::core::ffi::c_int as usize] = h[0 as ::core::ffi::c_int as usize];
-        h[0 as ::core::ffi::c_int as usize] = t1.wrapping_add(t2);
-        i_2 = i_2.wrapping_add(1);
-    }
-    let mut i_3: uint32_t = 0 as uint32_t;
-    while i_3 < 8 as uint32_t {
-        (*s).h[i_3 as usize] = (*s).h[i_3 as usize].wrapping_add(h[i_3 as usize]);
-        i_3 = i_3.wrapping_add(1);
+pub unsafe extern "C" fn toks_char_byte(cp: uint32_t) -> int32_t {
+    // ByteLevel maps the excluded bytes (0..=32, 127..=160, 173) to
+    // consecutive code points starting at U+0100. Invert those ranges directly.
+    match cp {
+        0x21..=0x7e | 0xa1..=0xac | 0xae..=0xff => cp as int32_t,
+        0x100..=0x120 => (cp - 0x100) as int32_t,
+        0x121..=0x142 => (cp - 0xa2) as int32_t,
+        0x143 => 0xad,
+        _ => -1,
     }
 }
-unsafe extern "C" fn s256_write(
-    mut s: *mut s256,
-    mut p: *const uint8_t,
-    mut n: uint64_t,
-) {
-    (*s).len = (*s).len.wrapping_add(n);
-    let mut i: uint64_t = 0 as uint64_t;
-    while i < n {
-        let mut nb: uint32_t = (*s).n & 63 as uint32_t;
-        let mut w: uint32_t = nb >> 2 as ::core::ffi::c_int;
-        let mut b: uint32_t = nb & 3 as uint32_t;
-        if b == 0 as uint32_t && i.wrapping_add(4 as uint64_t) <= n {
-            (*s).buf[w as usize] = (*p.offset(i as isize) as uint32_t)
-                << 24 as ::core::ffi::c_int
-                | (*p.offset(i.wrapping_add(1 as uint64_t) as isize) as uint32_t)
-                    << 16 as ::core::ffi::c_int
-                | (*p.offset(i.wrapping_add(2 as uint64_t) as isize) as uint32_t)
-                    << 8 as ::core::ffi::c_int
-                | *p.offset(i.wrapping_add(3 as uint64_t) as isize) as uint32_t;
-            i = i.wrapping_add(4 as uint64_t);
-            (*s).n = ((*s).n as ::core::ffi::c_uint)
-                .wrapping_add(4 as ::core::ffi::c_uint) as uint32_t as uint32_t;
-        } else {
-            if b == 0 as uint32_t {
-                (*s).buf[w as usize] = 0 as ::core::ffi::c_uint as uint32_t;
-            }
-            (*s).buf[w as usize]
-                |= (*p.offset(i as isize) as uint32_t)
-                    << (24 as uint32_t).wrapping_sub((8 as uint32_t).wrapping_mul(b));
-            i = i.wrapping_add(1);
-            (*s).n = (*s).n.wrapping_add(1);
-        }
-        if (*s).n & 63 as uint32_t == 0 as uint32_t && (*s).n != 0 as uint32_t {
-            s256_block(s, &raw mut (*s).buf as *mut uint32_t as *const uint32_t);
-            (*s).n = 0 as ::core::ffi::c_uint as uint32_t;
-        }
-    }
-}
+/// Hash `len` readable bytes into the 32-byte output buffer.
+///
+/// # Safety
+/// `data` must reference `len` readable bytes in one allocation, with
+/// `len <= isize::MAX`. It may be null when `len` is zero. `out` must
+/// reference 32 writable bytes and may overlap the input.
 #[no_mangle]
 pub unsafe extern "C" fn toks_sha256(
-    mut data: *const uint8_t,
-    mut len: uint64_t,
-    mut out: *mut uint8_t,
+    data: *const uint8_t,
+    len: uint64_t,
+    out: *mut uint8_t,
 ) {
-    let mut s: s256 = s256 {
-        h: [0; 8],
-        len: 0,
-        buf: [0; 16],
-        n: 0,
+    // A null empty input is valid at the C boundary, but not for from_raw_parts.
+    let input = if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(data, len as usize)
     };
-    s.h[0 as ::core::ffi::c_int as usize] = 0x6a09e667 as ::core::ffi::c_uint
-        as uint32_t;
-    s.h[1 as ::core::ffi::c_int as usize] = 0xbb67ae85 as ::core::ffi::c_uint
-        as uint32_t;
-    s.h[2 as ::core::ffi::c_int as usize] = 0x3c6ef372 as ::core::ffi::c_uint
-        as uint32_t;
-    s.h[3 as ::core::ffi::c_int as usize] = 0xa54ff53a as ::core::ffi::c_uint
-        as uint32_t;
-    s.h[4 as ::core::ffi::c_int as usize] = 0x510e527f as ::core::ffi::c_uint
-        as uint32_t;
-    s.h[5 as ::core::ffi::c_int as usize] = 0x9b05688c as ::core::ffi::c_uint
-        as uint32_t;
-    s.h[6 as ::core::ffi::c_int as usize] = 0x1f83d9ab as ::core::ffi::c_uint
-        as uint32_t;
-    s.h[7 as ::core::ffi::c_int as usize] = 0x5be0cd19 as ::core::ffi::c_uint
-        as uint32_t;
-    s.len = 0 as uint64_t;
-    s.n = 0 as uint32_t;
-    memset(
-        &raw mut s.buf as *mut uint32_t as *mut ::core::ffi::c_void,
-        0 as ::core::ffi::c_int,
-        ::core::mem::size_of::<[uint32_t; 16]>() as size_t,
-    );
-    s256_write(&raw mut s, data, len);
-    let mut bits: uint64_t = s.len.wrapping_mul(8 as uint64_t);
-    let mut pad: uint8_t = 0x80 as uint8_t;
-    s256_write(&raw mut s, &raw mut pad, 1 as uint64_t);
-    while s.n & 63 as uint32_t != 56 as uint32_t {
-        pad = 0 as uint8_t;
-        s256_write(&raw mut s, &raw mut pad, 1 as uint64_t);
-    }
-    let mut lenb: [uint8_t; 8] = [0; 8];
-    let mut i: uint32_t = 0 as uint32_t;
-    while i < 8 as uint32_t {
-        lenb[i as usize] = (bits
-            >> (56 as uint32_t).wrapping_sub((8 as uint32_t).wrapping_mul(i)))
-            as uint8_t;
-        i = i.wrapping_add(1);
-    }
-    s256_write(&raw mut s, &raw mut lenb as *mut uint8_t, 8 as uint64_t);
-    let mut i_0: uint32_t = 0 as uint32_t;
-    while i_0 < 8 as uint32_t {
-        *out.offset(i_0.wrapping_mul(4 as uint32_t) as isize) = (s.h[i_0 as usize]
-            >> 24 as ::core::ffi::c_int) as uint8_t;
-        *out
-            .offset(
-                i_0.wrapping_mul(4 as uint32_t).wrapping_add(1 as uint32_t) as isize,
-            ) = (s.h[i_0 as usize] >> 16 as ::core::ffi::c_int) as uint8_t;
-        *out
-            .offset(
-                i_0.wrapping_mul(4 as uint32_t).wrapping_add(2 as uint32_t) as isize,
-            ) = (s.h[i_0 as usize] >> 8 as ::core::ffi::c_int) as uint8_t;
-        *out
-            .offset(
-                i_0.wrapping_mul(4 as uint32_t).wrapping_add(3 as uint32_t) as isize,
-            ) = s.h[i_0 as usize] as uint8_t;
-        i_0 = i_0.wrapping_add(1);
-    }
+    let digest = Sha256::digest(input);
+    std::ptr::copy_nonoverlapping(digest.as_ptr(), out, digest.len());
 }

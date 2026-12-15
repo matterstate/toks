@@ -178,7 +178,10 @@ impl Tokenizer {
             py.detach(|| {
                 let mut batch = crate::lock(&self.batch);
                 if batch.is_none() {
-                    *batch = Some(self.core.batch_encoder(self.options)?);
+                    *batch = Some(
+                        self.core
+                            .batch_encoder_with_scheduling(self.options, self.scheduling)?,
+                    );
                 }
                 let texts: Vec<_> = tx.iter().map(Text::bytes).collect();
                 batch

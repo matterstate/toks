@@ -37,6 +37,20 @@ build/python-env/bin/python -c 'import toks; print(toks.__version__)'
 This builds the checked-out fork. Installing `toks` by name from a package
 registry may select the upstream package instead.
 
+## Training batches
+
+For large batches, you can set a fixed CPU budget instead of using the default
+adaptive scheduler:
+
+```python
+import toks
+
+tokenizer = toks.Tokenizer.from_file("tokenizer.json", threads=10, scheduling="fixed")
+```
+
+The count includes the caller. Leave CPU time for data loaders and other workers.
+See the [Python](python/README.md) and [Rust](docs/api.md#batch-scheduling) APIs.
+
 ## Layout
 
 | Path | Contents |

@@ -10,7 +10,7 @@ use std::{
 };
 
 mod batch;
-pub use batch::BatchEncoder;
+pub use batch::{BatchEncoder, BatchScheduling};
 
 pub use api::toks_info as Info;
 

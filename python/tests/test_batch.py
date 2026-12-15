@@ -1,6 +1,7 @@
 """Large training batches preserve serial IDs, ordering and Python ownership."""
 
 import json
+import pickle
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
@@ -9,6 +10,38 @@ from pathlib import Path
 import pytest
 import tokenizers
 import toks
+
+
+def test_scheduling_round_trip(gpt2_path: str) -> None:
+    source = Path(gpt2_path).read_bytes()
+    default = toks.Tokenizer.from_file(gpt2_path)
+    assert (default.threads, default.scheduling) == (None, None)
+    texts = [f"Row {i}: hello world 中文\n" * 1100 for i in range(48)]
+    assert sum(len(text.encode()) for text in texts) > 1 << 20
+    expected = [default.encode(text) for text in texts]
+    for tokenizer, policy in (
+        (toks.Tokenizer.from_file(gpt2_path, threads=3, scheduling="fixed"), (3, "fixed")),
+        (toks.Tokenizer.from_str(source.decode(), threads=2), (2, "adaptive")),
+        (toks.Tokenizer.from_buffer(source, threads=1, scheduling="fixed"), (1, "fixed")),
+    ):
+        for pool in (tokenizer, pickle.loads(pickle.dumps(tokenizer))):
+            assert (pool.threads, pool.scheduling) == policy
+            assert pool.encode_batch(texts) == expected
+    load, args = default.__reduce__()
+    legacy = load(*args[:5])
+    assert (legacy.threads, legacy.scheduling) == (None, None)
+
+
+@pytest.mark.parametrize("threads", [0, -1, 1025, 2**64, 1.5, True, "4"])
+def test_invalid_thread_budget(gpt2_path: str, threads: object) -> None:
+    with pytest.raises((TypeError, ValueError), match="threads"):
+        toks.Tokenizer.from_file(gpt2_path, threads=threads)
+
+
+@pytest.mark.parametrize("policy", ["fixed", "unknown"])
+def test_invalid_scheduling(gpt2_path: str, policy: str) -> None:
+    with pytest.raises(ValueError, match="scheduling"):
+        toks.Tokenizer.from_file(gpt2_path, scheduling=policy)
 
 
 @pytest.mark.parametrize(
@@ -55,7 +88,7 @@ def test_large_batch_padding_truncation_against_hugging_face(
         "stride": 0,
     }
     source = json.dumps(definition)
-    tokenizer = toks.Tokenizer.from_str(source)
+    tokenizer = toks.Tokenizer.from_str(source, threads=3, scheduling="fixed")
     oracle = tokenizers.Tokenizer.from_str(source)
     texts = [f"Document {index}: hello world\n" * 1200 for index in range(40)] + [
         "",

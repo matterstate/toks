@@ -26,6 +26,25 @@ See [src/safe.rs](../src/safe.rs) for supported flags, errors and method
 signatures, and [Rust integration tests](../tests/owned.rs) for complete usage.
 Generate the local API reference with `cargo doc --no-deps -p toks`.
 
+### Batch scheduling
+
+`tokenizer.batch_encoder(options)` uses the native defaults. To set a limit
+and let the scheduler choose how many participants to use, pass
+`BatchScheduling::Adaptive(10)` to `batch_encoder_with_scheduling`.
+
+For a steady training workload, request a fixed participant count:
+
+```rust
+let mut batch = tokenizer.batch_encoder_with_scheduling(
+    ScratchOptions::default(),
+    toks::BatchScheduling::Fixed(10),
+)?;
+```
+
+The count includes the caller. Both policies accept 1–1,024 participants and
+respect the CPUs available to the process. Fixed pools can use fewer participants
+when there are too few work units. Batches below 16 KiB run serially.
+
 ## C ABI
 
 [include/toks.h](../include/toks.h) defines all public functions, structures,

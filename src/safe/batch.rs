@@ -2,6 +2,18 @@ use super::{capacity, count, reserve, EncodeFlags, Error, ScratchOptions, Tokeni
 use crate::par;
 use std::ptr::{self, NonNull};
 
+/// Participant counts include the caller and are capped by available CPUs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BatchScheduling {
+    /// Use the native defaults, including TOKS_PAR_EAGER.
+    #[default]
+    Default,
+    /// Let the scheduler choose up to this many participants.
+    Adaptive(u32),
+    /// Use this many participants when the batch has enough work.
+    Fixed(u32),
+}
+
 /// An owned batch worker pool. Calls require exclusive access; the pool keeps
 /// the immutable tokenizer alive until all workers have been joined.
 pub struct BatchEncoder {
@@ -15,9 +27,33 @@ unsafe impl Send for BatchEncoder {}
 
 impl Tokenizer {
     pub fn batch_encoder(&self, options: ScratchOptions) -> Result<BatchEncoder, Error> {
+        self.batch_encoder_with_scheduling(options, BatchScheduling::Default)
+    }
+
+    /// Create a dedicated pool. Explicit counts must be 1..=1024. Even fixed
+    /// pools run batches smaller than 16 KiB serially.
+    pub fn batch_encoder_with_scheduling(
+        &self,
+        options: ScratchOptions,
+        scheduling: BatchScheduling,
+    ) -> Result<BatchEncoder, Error> {
+        let threads = match scheduling {
+            BatchScheduling::Default => 0,
+            BatchScheduling::Adaptive(0) | BatchScheduling::Fixed(0) => {
+                return Err(Error::new(-10))
+            }
+            BatchScheduling::Adaptive(n) | BatchScheduling::Fixed(n) => n,
+        };
         let mut pointer = ptr::null_mut();
-        count(unsafe { par::toks_par_create(&mut pointer, self.ptr(), 0, options.bits()?) })?;
+        count(unsafe { par::toks_par_create(&mut pointer, self.ptr(), threads, options.bits()?) })?;
         let pointer = NonNull::new(pointer).ok_or_else(|| Error::new(-11))?;
+        if scheduling != BatchScheduling::Default {
+            // Only the submitting thread reads eager. The pool hasn't escaped yet.
+            unsafe {
+                (*pointer.as_ptr()).eager =
+                    u32::from(matches!(scheduling, BatchScheduling::Fixed(_)));
+            }
+        }
         Ok(BatchEncoder {
             pointer,
             tokenizer: self.clone(),
@@ -27,6 +63,8 @@ impl Tokenizer {
 }
 
 impl BatchEncoder {
+    pub const THREADS_MAX: u32 = par::PAR_MAX_N;
+    pub const DEFAULT_THREADS: u32 = par::PAR_DEFAULT_N;
     pub const TEXTS_MAX: usize = 4096;
     pub const BYTES_MAX: usize = 64 << 20;
 

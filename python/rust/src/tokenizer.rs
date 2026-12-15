@@ -16,6 +16,44 @@ use std::{
         Mutex,
     },
 };
+use toks::BatchScheduling;
+
+fn batch_scheduling(
+    threads: Option<&Bound<'_, PyAny>>,
+    mode: Option<&Bound<'_, PyAny>>,
+) -> PyResult<BatchScheduling> {
+    let threads = threads
+        .filter(|v| !v.is_none())
+        .map(|v| {
+            if v.is_instance_of::<pyo3::types::PyBool>()
+                || !v.is_instance_of::<pyo3::types::PyInt>()
+            {
+                return Err(PyTypeError::new_err("threads must be an integer"));
+            }
+            v.extract::<u32>()
+                .ok()
+                .filter(|n| (1..=toks::BatchEncoder::THREADS_MAX).contains(n))
+                .ok_or_else(|| PyValueError::new_err("threads must be between 1 and 1024"))
+        })
+        .transpose()?;
+    let mode = mode
+        .filter(|v| !v.is_none())
+        .map(|v| v.extract::<String>())
+        .transpose()?;
+    match (mode.as_deref(), threads) {
+        (None, None) => Ok(BatchScheduling::Default),
+        (Some("adaptive") | None, Some(n)) => Ok(BatchScheduling::Adaptive(n)),
+        (Some("adaptive"), None) => Ok(BatchScheduling::Adaptive(
+            toks::BatchEncoder::DEFAULT_THREADS,
+        )),
+        (Some("fixed"), Some(n)) => Ok(BatchScheduling::Fixed(n)),
+        (Some("fixed"), None) => Err(PyValueError::new_err("fixed scheduling requires threads")),
+        _ => Err(PyValueError::new_err(
+            "scheduling must be 'adaptive' or 'fixed'",
+        )),
+    }
+}
+
 fn tier(o: Option<&Bound<'_, PyAny>>) -> PyResult<toks::Tier> {
     let Some(o) = o.filter(|o| !o.is_none()) else {
         return Ok(toks::Tier::Auto);
@@ -62,6 +100,7 @@ impl Tokenizer {
         kind: u8,
         tier: toks::Tier,
         cache_mib: u8,
+        scheduling: BatchScheduling,
     ) -> PyResult<Bound<'py, PyAny>> {
         let py = cls.py();
         let template = core.template().map_err(|e| core_error(py, e))?;
@@ -70,6 +109,7 @@ impl Tokenizer {
             LoadTicket {
                 value: Some(Self {
                     core,
+                    scheduling,
                     source,
                     kind,
                     tier,
@@ -97,6 +137,7 @@ impl Tokenizer {
         kind: u8,
         tier: toks::Tier,
         cache: u8,
+        scheduling: BatchScheduling,
     ) -> PyResult<Bound<'py, PyAny>> {
         let py = cls.py();
         if kind == 0 {
@@ -122,7 +163,7 @@ impl Tokenizer {
                         ),
                     )
                 })?;
-            Self::allocate(cls, core, src.unbind(), kind, tier, cache)
+            Self::allocate(cls, core, src.unbind(), kind, tier, cache, scheduling)
         } else {
             let src = if kind == 2 {
                 source.cast::<PyString>()?.clone().into_any()
@@ -140,7 +181,7 @@ impl Tokenizer {
             let core = py
                 .detach(|| toks::Tokenizer::from_bytes(tx.bytes(), tier))
                 .map_err(|e| core_error(py, e))?;
-            Self::allocate(cls, core, src.unbind(), kind, tier, cache)
+            Self::allocate(cls, core, src.unbind(), kind, tier, cache, scheduling)
         }
     }
 }
@@ -160,7 +201,13 @@ impl Tokenizer {
         args: &Bound<'py, PyTuple>,
         kwargs: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let a = parse(args, kwargs, &["path", "tier", "cache_mib"], 1, 1)?;
+        let a = parse(
+            args,
+            kwargs,
+            &["path", "tier", "cache_mib", "threads", "scheduling"],
+            1,
+            1,
+        )?;
         let tier = tier(a.get(1))?;
         let cache = match a.get(2).filter(|o| !o.is_none()) {
             Some(v) => v.extract::<i64>()?,
@@ -171,7 +218,14 @@ impl Tokenizer {
                 "cache_mib must be 0 or a power of two 4..128",
             ));
         }
-        Self::load_source(cls, a.required(0)?, 0, tier, cache as u8)
+        Self::load_source(
+            cls,
+            a.required(0)?,
+            0,
+            tier,
+            cache as u8,
+            batch_scheduling(a.get(3), a.get(4))?,
+        )
     }
     #[classmethod]
     #[pyo3(signature=(*args,**kwargs))]
@@ -180,8 +234,21 @@ impl Tokenizer {
         args: &Bound<'py, PyTuple>,
         kwargs: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let a = parse(args, kwargs, &["json", "tier"], 1, 1)?;
-        Self::load_source(cls, a.required(0)?, 2, tier(a.get(1))?, 0)
+        let a = parse(
+            args,
+            kwargs,
+            &["json", "tier", "threads", "scheduling"],
+            1,
+            1,
+        )?;
+        Self::load_source(
+            cls,
+            a.required(0)?,
+            2,
+            tier(a.get(1))?,
+            0,
+            batch_scheduling(a.get(2), a.get(3))?,
+        )
     }
     #[classmethod]
     #[pyo3(signature=(*args,**kwargs))]
@@ -190,8 +257,21 @@ impl Tokenizer {
         args: &Bound<'py, PyTuple>,
         kwargs: Option<&Bound<'py, PyDict>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let a = parse(args, kwargs, &["data", "tier"], 1, 1)?;
-        Self::load_source(cls, a.required(0)?, 1, tier(a.get(1))?, 0)
+        let a = parse(
+            args,
+            kwargs,
+            &["data", "tier", "threads", "scheduling"],
+            1,
+            1,
+        )?;
+        Self::load_source(
+            cls,
+            a.required(0)?,
+            1,
+            tier(a.get(1))?,
+            0,
+            batch_scheduling(a.get(2), a.get(3))?,
+        )
     }
     #[getter]
     fn source(&self, py: Python<'_>) -> Py<PyAny> {
@@ -243,6 +323,21 @@ impl Tokenizer {
             tier_name(i.tier)
         )
     }
+    #[getter]
+    fn threads(&self) -> Option<u32> {
+        match self.scheduling {
+            BatchScheduling::Default => None,
+            BatchScheduling::Adaptive(n) | BatchScheduling::Fixed(n) => Some(n),
+        }
+    }
+    #[getter]
+    fn scheduling(&self) -> Option<&'static str> {
+        match self.scheduling {
+            BatchScheduling::Default => None,
+            BatchScheduling::Adaptive(_) => Some("adaptive"),
+            BatchScheduling::Fixed(_) => Some("fixed"),
+        }
+    }
     fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         (
             py.import("toks._toks")?.getattr("_load")?,
@@ -252,6 +347,8 @@ impl Tokenizer {
                 self.tier as u32,
                 PyBytes::new(py, &self.core.info().source_sha256),
                 self.encode_special.load(Ordering::Relaxed),
+                self.threads(),
+                self.scheduling(),
             ),
         )
             .into_pyobject(py)
@@ -434,7 +531,7 @@ impl Tokenizer {
         Ok(d)
     }
 }
-#[pyfunction]
+#[pyfunction(signature=(kind, source, tier, sha256, encode_special_tokens, threads=None, scheduling=None))]
 pub fn _load<'py>(
     py: Python<'py>,
     kind: u8,
@@ -442,6 +539,8 @@ pub fn _load<'py>(
     tier: u32,
     sha256: &Bound<'py, PyBytes>,
     encode_special_tokens: &Bound<'py, PyAny>,
+    threads: Option<&Bound<'py, PyAny>>,
+    scheduling: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
     if kind > 2
         || kind == 2 && !source.is_instance_of::<PyString>()
@@ -456,7 +555,14 @@ pub fn _load<'py>(
         4 => toks::Tier::Avx512,
         _ => toks::Tier::Auto,
     };
-    let result = Tokenizer::load_source(&py.get_type::<Tokenizer>(), source, kind, tier, 0)?;
+    let result = Tokenizer::load_source(
+        &py.get_type::<Tokenizer>(),
+        source,
+        kind,
+        tier,
+        0,
+        batch_scheduling(threads, scheduling)?,
+    )?;
     let t = result.cast::<Tokenizer>()?.get();
     if sha256.as_bytes() != t.core.info().source_sha256 {
         return Err(native_error(

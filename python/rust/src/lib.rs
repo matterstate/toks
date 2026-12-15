@@ -75,6 +75,7 @@ struct Tokenizer {
     kind: u8,
     tier: toks::Tier,
     options: toks::ScratchOptions,
+    scheduling: toks::BatchScheduling,
     template: toks::Template,
     encode_special: AtomicBool,
     cache: Mutex<Cache>,

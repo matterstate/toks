@@ -1,4 +1,4 @@
-use toks::{BatchEncoder, EncodeFlags as F, ScratchOptions, Tier, Tokenizer};
+use toks::{BatchEncoder, BatchScheduling, EncodeFlags as F, ScratchOptions, Tier, Tokenizer};
 
 #[test]
 fn batch_matches_serial_across_algorithms_and_flags() {
@@ -17,7 +17,16 @@ fn batch_matches_serial_across_algorithms_and_flags() {
         for tier in [Tier::Auto, Tier::Scalar] {
             let tokenizer = Tokenizer::from_bytes(model, tier).unwrap();
             let mut serial = tokenizer.encoder(ScratchOptions::default()).unwrap();
-            let mut batch = tokenizer.batch_encoder(ScratchOptions::default()).unwrap();
+            let mut pools = [
+                BatchScheduling::Default,
+                BatchScheduling::Adaptive(2),
+                BatchScheduling::Fixed(3),
+            ]
+            .map(|policy| {
+                tokenizer
+                    .batch_encoder_with_scheduling(ScratchOptions::default(), policy)
+                    .unwrap()
+            });
             for flags in [
                 F::ALL,
                 F::NONSPECIAL,
@@ -30,8 +39,10 @@ fn batch_matches_serial_across_algorithms_and_flags() {
                     .iter()
                     .map(|text| serial.encode(text, flags).unwrap())
                     .collect();
-                assert_eq!(batch.encode(&inputs, flags).unwrap(), expected);
-                assert_eq!(batch.encode(&inputs, flags).unwrap(), expected);
+                for pool in &mut pools {
+                    assert_eq!(pool.encode(&inputs, flags).unwrap(), expected);
+                    assert_eq!(pool.encode(&inputs, flags).unwrap(), expected);
+                }
             }
         }
     }
@@ -59,6 +70,13 @@ fn batch_outlives_tokenizer_and_can_move_between_threads() {
 fn batch_rejects_limits_and_invalid_flags_then_recovers() {
     let tokenizer =
         Tokenizer::from_bytes(include_bytes!("data/compile/nosplit.json"), Tier::Scalar).unwrap();
+    for n in [0, BatchEncoder::THREADS_MAX + 1, u32::MAX] {
+        for policy in [BatchScheduling::Adaptive(n), BatchScheduling::Fixed(n)] {
+            assert!(
+                matches!(tokenizer.batch_encoder_with_scheduling(ScratchOptions::default(), policy), Err(error) if error.code == -10)
+            );
+        }
+    }
     let mut batch = tokenizer.batch_encoder(ScratchOptions::default()).unwrap();
     assert_eq!(
         batch

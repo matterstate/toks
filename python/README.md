@@ -37,13 +37,27 @@ tok.n_vocab, tok.eot_token, tok.special_tokens_set, tok.token_byte_values()
 ## The API and what each call equals
 
 `encode_batch`, `encode_batch_ex` and `encode_batch_into` reuse a native worker pool for batches of
-32–4,096 inputs totaling 1–64 MiB. The pool uses at most four participants,
+32–4,096 inputs totaling 1–64 MiB. By default the pool uses at most four participants,
 including the caller, and respects the process's available CPUs. Smaller batches
 use the serial encoder. Input order, token IDs, truncation and padding stay the
 same. Concurrent large batches on one tokenizer wait for the same pool while
 the GIL is released.
 After a process fork, an inherited tokenizer uses serial encoding; construct a
 new tokenizer in the child to use its own worker pool.
+
+For sustained training batches, set a CPU budget per tokenizer:
+
+```python
+tokenizer = toks.Tokenizer.from_file("tokenizer.json", threads=10, scheduling="fixed")
+```
+
+`from_str` and `from_buffer` accept the same keywords. Fixed scheduling requires
+`threads` (1–1024, including the caller) and uses as many as the available CPUs
+and work units allow. It does not force small batches into the pool. Pass only
+`threads` to let adaptive scheduling choose up to that count. Explicit settings
+override `TOKS_PAR_EAGER` for this tokenizer. The read-only `threads` and
+`scheduling` attributes describe the requested configuration, not live CPU use.
+Both are `None` when using native defaults. Allow room for other training workers.
 
 `encode_batch_into` accepts up to 4,096 texts and a writable contiguous buffer of
 4-byte integers. It returns `len(texts) + 1` offsets, starting at zero; the last
